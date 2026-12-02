@@ -156,22 +156,33 @@ static int nstats_port(char *buff, int port, uint64_t *net_debug) {
     );
 }
 
-// shell_slave DCMAC_STATUS_REG (DCMAC1_STATUS_REG for the second): dcmac_reset_ctrl's status (state
-// 14 is the end of the sequence) and each GT quad's reset-done and power good
+// shell_slave DCMAC_STATUS_REG (DCMAC1_STATUS_REG for the second), see network_dcmac_ports'
+// m_status: dcmac_reset_ctrl's status (state 14 is the end of the sequence), each GT quad's
+// reset-done and power good, its LCPLL locks (bit 36 set if the image has them) and GT reset retries
 static int dcmac_status(char *buff, int dcmac, uint64_t v) {
-    return sprintf(buff, " -- \033[31m\e[1mDCMAC %d\033[0m\e[0m (ports %d, %d)\n\n"
+    int sw = sprintf(buff, " -- \033[31m\e[1mDCMAC %d\033[0m\e[0m (ports %d, %d)\n\n"
         "Status: 0x%08llx\n"
         "Reset state: %lld (14: done), sequences: %lld, GT reset: %lld\n"
         "GT reset done TX/RX: now %lld/%lld, seen %lld/%lld, lost since %lld/%lld, wait timed out: %lld\n"
         "Core reset TX/RX: %lld/%lld, datapath reset released: %lld\n"
         "Quad 0 TX/RX done, power good: %lld/%lld %lld\n"
-        "Quad 1 TX/RX done, power good: %lld/%lld %lld\n\n",
+        "Quad 1 TX/RX done, power good: %lld/%lld %lld\n",
         dcmac, 2 * dcmac, 2 * dcmac + 1,
         v, v & 0x1f, (v >> 16) & 0xff, (v >> 5) & 1,
         (v >> 8) & 1, (v >> 9) & 1, (v >> 6) & 1, (v >> 7) & 1, (v >> 13) & 1, (v >> 14) & 1, (v >> 15) & 1,
         (v >> 11) & 1, (v >> 12) & 1, (v >> 10) & 1,
         (v >> 24) & 1, (v >> 25) & 1, (v >> 26) & 1,
         (v >> 27) & 1, (v >> 28) & 1, (v >> 29) & 1);
+    if ((v >> 36) & 1) {
+        sw += sprintf(buff + sw, "LCPLL lock HSCLK0/HSCLK1: quad 0 %lld/%lld, quad 1 %lld/%lld\n",
+            (v >> 32) & 1, (v >> 33) & 1, (v >> 34) & 1, (v >> 35) & 1);
+    } else {
+        sw += sprintf(buff + sw, "LCPLL lock: not in this image\n");
+    }
+    sw += sprintf(buff + sw, "GT reset retries: latest sequence quad 0 %lld, quad 1 %lld; "
+        "since configuration quad 0 %lld, quad 1 %lld\n\n",
+        (v >> 40) & 0xf, (v >> 44) & 0xf, (v >> 48) & 0xff, (v >> 56) & 0xff);
+    return sw;
 }
 
 // One block per network port (QSFP0, QSFP1, ...), then with several ports each DCMAC's

@@ -711,7 +711,7 @@ module shell_top (
     logic [63:0] ddr_offset_addr_rdma;
 
     // DCMAC reset sequence and GT status, one word per DCMAC
-    logic [N_NET_PORTS/2-1:0][31:0] dcmac_status;
+    logic [N_NET_PORTS/2-1:0][63:0] dcmac_status;
 {% elif cnfg.en_net %}
     // Network
     metaIntf #(.STYPE(logic[ARP_LUP_REQ_BITS-1:0])) arp_lookup_request();

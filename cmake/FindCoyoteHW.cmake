@@ -163,6 +163,10 @@ set(N_NET_PORTS 1 CACHE STRING "Network ports, one per vFPGA when above 1")
 # (dcmac_reset_ctrl REWAIT); always on with several ports
 set(DCMAC_REWAIT 0 CACHE STRING "DCMAC reset sequence waits for the GTs after a shell reset")
 
+# With several ports: when a GT quad has not finished its reset when the wait times out, reset
+# that quad again, at most this many times per sequence (dcmac_reset_ctrl GT_RETRIES, 0..15)
+set(DCMAC_GT_RETRIES 3 CACHE STRING "GT reset retries per DCMAC reset sequence (N_NET_PORTS > 1)")
+
 # Enable host networking 
 set(EN_HOST_NETWORKING 0 CACHE STRING "Enable host networking")
 
@@ -657,6 +661,9 @@ macro(validation_checks_hw)
             endif()
             # Without it, a port's link may not come up after a driver load
             set(DCMAC_REWAIT 1)
+            if(NOT DCMAC_GT_RETRIES MATCHES "^([0-9]|1[0-5])$")
+                message(FATAL_ERROR "DCMAC_GT_RETRIES: 0..15.")
+            endif()
             if(NOT N_REGIONS EQUAL N_NET_PORTS)
                 message(FATAL_ERROR "N_NET_PORTS above 1 gives each vFPGA its own port: set N_REGIONS=${N_NET_PORTS}.")
             endif()

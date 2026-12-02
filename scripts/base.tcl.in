@@ -109,6 +109,7 @@ set cfg(en_net)                 ${EN_NET}
 set cfg(qsfp)                   ${QSFP}
 set cfg(n_net_ports)            ${N_NET_PORTS}
 set cfg(dcmac_rewait)           ${DCMAC_REWAIT}
+set cfg(dcmac_gt_retries)       ${DCMAC_GT_RETRIES}
 set cfg(pmtu)                   ${PMTU_BYTES}
 set cfg(cores)                  ${COMP_CORES}
 set cfg(build_opt)              ${BUILD_OPT}

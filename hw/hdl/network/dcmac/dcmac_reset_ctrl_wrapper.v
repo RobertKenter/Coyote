@@ -30,10 +30,12 @@ module dcmac_reset_ctrl_wrapper #(
     parameter N_CHANNELS = 2,
     parameter REWAIT = 0,
     parameter GT_MIN_WAIT_CYCLES = 50000000,
-    parameter GT_WAIT_TIMEOUT_CYCLES = 500000000
+    parameter GT_WAIT_TIMEOUT_CYCLES = 500000000,
+    parameter N_QUADS = 1,
+    parameter GT_RETRIES = 0
 ) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 sys_clk CLK" *)
-    (* X_INTERFACE_PARAMETER = "ASSOCIATED_RESET gt_reset:tx_serdes_reset:rx_serdes_reset" *)
+    (* X_INTERFACE_PARAMETER = "ASSOCIATED_RESET gt_reset:gt1_reset:tx_serdes_reset:rx_serdes_reset" *)
     input  wire        sys_clk,
 
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 dcmac_core_clk CLK" *)
@@ -54,6 +56,14 @@ module dcmac_reset_ctrl_wrapper #(
     (* X_INTERFACE_INFO = "xilinx.com:signal:reset:1.0 gt_reset RST" *)
     (* X_INTERFACE_PARAMETER = "POLARITY ACTIVE_HIGH" *)
     output wire        gt_reset,
+
+    // Second quad (N_QUADS = 2)
+    input  wire        gt1_reset_done_tx,
+    input  wire        gt1_reset_done_rx,
+
+    (* X_INTERFACE_INFO = "xilinx.com:signal:reset:1.0 gt1_reset RST" *)
+    (* X_INTERFACE_PARAMETER = "POLARITY ACTIVE_HIGH" *)
+    output wire        gt1_reset,
 
     (* X_INTERFACE_INFO = "xilinx.com:signal:reset:1.0 tx_core_reset RST" *)
     (* X_INTERFACE_PARAMETER = "POLARITY ACTIVE_HIGH" *)
@@ -83,14 +93,17 @@ module dcmac_reset_ctrl_wrapper #(
     (* X_INTERFACE_PARAMETER = "POLARITY ACTIVE_LOW" *)
     output wire        axis_resetn,
 
-    output wire [23:0] status
+    output wire [23:0] status,
+    output wire [23:0] retry_status
 );
 
     dcmac_reset_ctrl #(
         .N_CHANNELS             (N_CHANNELS),
         .REWAIT                 (REWAIT),
         .GT_MIN_WAIT_CYCLES     (GT_MIN_WAIT_CYCLES),
-        .GT_WAIT_TIMEOUT_CYCLES (GT_WAIT_TIMEOUT_CYCLES)
+        .GT_WAIT_TIMEOUT_CYCLES (GT_WAIT_TIMEOUT_CYCLES),
+        .N_QUADS                (N_QUADS),
+        .GT_RETRIES             (GT_RETRIES)
     ) inst_dcmac_reset_ctrl (
         .sys_clk          (sys_clk),
         .dcmac_core_clk   (dcmac_core_clk),
@@ -99,6 +112,9 @@ module dcmac_reset_ctrl_wrapper #(
         .gt_reset         (gt_reset),
         .gt_reset_done_tx (gt_reset_done_tx),
         .gt_reset_done_rx (gt_reset_done_rx),
+        .gt1_reset        (gt1_reset),
+        .gt1_reset_done_tx(gt1_reset_done_tx),
+        .gt1_reset_done_rx(gt1_reset_done_rx),
         .tx_core_reset    (tx_core_reset),
         .tx_chan_flush    (tx_chan_flush),
         .tx_serdes_reset  (tx_serdes_reset),
@@ -106,7 +122,8 @@ module dcmac_reset_ctrl_wrapper #(
         .rx_serdes_reset  (rx_serdes_reset),
         .rx_chan_flush    (rx_chan_flush),
         .axis_resetn      (axis_resetn),
-        .status           (status)
+        .status           (status),
+        .retry_status     (retry_status)
     );
 
 endmodule

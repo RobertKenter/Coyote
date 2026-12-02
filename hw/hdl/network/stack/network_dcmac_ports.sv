@@ -63,8 +63,15 @@ module network_dcmac_ports #(
     AXI4S.s             s_axis_net_tx [2],
 
     // DCMAC reset sequence and GT status (unsynchronised; see shell_slave's DCMAC_STATUS_REG):
-    // [23:0] dcmac_reset_ctrl status, [29:24] quad 1 power good, RX done, TX done, then quad 0's
-    output logic [31:0] m_status
+    // [23:0]  dcmac_reset_ctrl status
+    // [29:24] quad 1 power good, RX reset done, TX reset done, then quad 0's
+    // [31:30] 0
+    // [35:32] LCPLL lock: quad 1 HSCLK1, quad 1 HSCLK0, quad 0 HSCLK1, quad 0 HSCLK0
+    // [36]    1: the lock bits are real (0: the GT wizard gave no lock ports; see cr_dcmac.tcl)
+    // [39:37] 0
+    // [63:40] GT reset retries: [43:40] quad 0's and [47:44] quad 1's in the latest sequence,
+    //         [55:48] quad 0's and [63:56] quad 1's since configuration (dcmac_reset_ctrl GT_RETRIES)
+    output logic [63:0] m_status
 );
 
 if (N_NET_PORTS != 2 && N_NET_PORTS != 4) begin
@@ -101,10 +108,13 @@ for (genvar p = 0; p < 2; p++) begin : g_port
     axis_reg_array #(.N_STAGES(2)) inst_reg_rx (.aclk(aclk), .aresetn(aresetn), .s_axis(rx_axis_dcmac[p]), .m_axis(m_axis_net_rx[p]));
 end
 
-logic [23:0] ctrl_status;
+logic [23:0] ctrl_status, retry_status;
 logic [1:0] gt_tx_done, gt_rx_done, gt_powergood;
+logic [1:0][1:0] gt_lock;   // [quad][HSCLK]
+logic lock_found;
 
-assign m_status = {2'b00, gt_powergood[1], gt_rx_done[1], gt_tx_done[1],
+assign m_status = {retry_status, 3'b000, lock_found, gt_lock[1][1], gt_lock[1][0], gt_lock[0][1], gt_lock[0][0],
+                   2'b00, gt_powergood[1], gt_rx_done[1], gt_tx_done[1],
                    gt_powergood[0], gt_rx_done[0], gt_tx_done[0], ctrl_status};
 
 // Each DCMAC is its own block design, which sets the DCMAC's site
@@ -114,12 +124,18 @@ if (DCMAC == 0) begin : g_dcmac
         .aresetn(aresetn),
 
         .dcmac_status(ctrl_status),
+        .gt_retry_status(retry_status),
+        .lcplllock_found(lock_found),
         .gt0_tx_done(gt_tx_done[0]),
         .gt0_rx_done(gt_rx_done[0]),
         .gt0_powergood(gt_powergood[0]),
+        .gt0_hsclk0_lcplllock(gt_lock[0][0]),
+        .gt0_hsclk1_lcplllock(gt_lock[0][1]),
         .gt1_tx_done(gt_tx_done[1]),
         .gt1_rx_done(gt_rx_done[1]),
         .gt1_powergood(gt_powergood[1]),
+        .gt1_hsclk0_lcplllock(gt_lock[1][0]),
+        .gt1_hsclk1_lcplllock(gt_lock[1][1]),
 
         .s_axis_tx_0_tdata(tx_axis_dcmac[0].tdata),
         .s_axis_tx_0_tkeep(tx_axis_dcmac[0].tkeep),
@@ -162,12 +178,18 @@ else begin : g_dcmac
         .aresetn(aresetn),
 
         .dcmac_status(ctrl_status),
+        .gt_retry_status(retry_status),
+        .lcplllock_found(lock_found),
         .gt0_tx_done(gt_tx_done[0]),
         .gt0_rx_done(gt_rx_done[0]),
         .gt0_powergood(gt_powergood[0]),
+        .gt0_hsclk0_lcplllock(gt_lock[0][0]),
+        .gt0_hsclk1_lcplllock(gt_lock[0][1]),
         .gt1_tx_done(gt_tx_done[1]),
         .gt1_rx_done(gt_rx_done[1]),
         .gt1_powergood(gt_powergood[1]),
+        .gt1_hsclk0_lcplllock(gt_lock[1][0]),
+        .gt1_hsclk1_lcplllock(gt_lock[1][1]),
 
         .s_axis_tx_0_tdata(tx_axis_dcmac[0].tdata),
         .s_axis_tx_0_tkeep(tx_axis_dcmac[0].tkeep),

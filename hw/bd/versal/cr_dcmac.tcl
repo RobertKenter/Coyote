@@ -97,7 +97,6 @@ clk_to_ts_clk\
 dcmac_reset_ctrl_wrapper\
 clk2_to_serdes_clk\
 clk2_to_alt_serdes_clk\
-gt_reset_done_and\
 "
 
     set list_mods_missing ""
@@ -128,7 +127,10 @@ if { $bCheckIPsPassed != 1 } {
 # Hierarchical cell: bd_clock_reset_ctrl
 # n_channels: DCMAC channels the reset controller releases, 2 per 200GAUI-4 port
 # rewait: 1 to make a shell reset wait for the GTs it resets (dcmac_reset_ctrl REWAIT)
-proc create_hier_cell_bd_clock_reset_ctrl { parentCell nameHier {n_channels 2} {rewait 0} } {
+# n_quads: GT quads with their own reset; 2 adds the pins gt1_reset, gt1_reset_done_tx/rx and
+#   retry_status (otherwise the second quad's inputs are tied done)
+# gt_retries: with rewait, re-pulse the reset of a quad not done at the timeout this many times
+proc create_hier_cell_bd_clock_reset_ctrl { parentCell nameHier {n_channels 2} {rewait 0} {n_quads 1} {gt_retries 0} } {
 
   variable script_folder
 
@@ -227,7 +229,19 @@ proc create_hier_cell_bd_clock_reset_ctrl { parentCell nameHier {n_channels 2} {
    }
   set_property CONFIG.N_CHANNELS $n_channels $dcmac_reset_ctrl
   set_property CONFIG.REWAIT $rewait $dcmac_reset_ctrl
+  set_property CONFIG.N_QUADS $n_quads $dcmac_reset_ctrl
+  set_property CONFIG.GT_RETRIES $gt_retries $dcmac_reset_ctrl
   connect_bd_net [get_bd_pins dcmac_reset_ctrl/status] [get_bd_pins dcmac_status]
+  if { $n_quads == 2 } {
+    create_bd_pin -dir O -type rst gt1_reset
+    create_bd_pin -dir I gt1_reset_done_rx
+    create_bd_pin -dir I gt1_reset_done_tx
+    create_bd_pin -dir O -from 23 -to 0 retry_status
+    connect_bd_net [get_bd_pins dcmac_reset_ctrl/gt1_reset] [get_bd_pins gt1_reset]
+    connect_bd_net [get_bd_pins gt1_reset_done_rx] [get_bd_pins dcmac_reset_ctrl/gt1_reset_done_rx]
+    connect_bd_net [get_bd_pins gt1_reset_done_tx] [get_bd_pins dcmac_reset_ctrl/gt1_reset_done_tx]
+    connect_bd_net [get_bd_pins dcmac_reset_ctrl/retry_status] [get_bd_pins retry_status]
+  }
   
   # Create interface connections
   connect_bd_intf_net -intf_net Conn1 [get_bd_intf_pins diff_buff/CLK_IN_D1] [get_bd_intf_pins gt_clk]
@@ -244,6 +258,10 @@ proc create_hier_cell_bd_clock_reset_ctrl { parentCell nameHier {n_channels 2} {
   [get_bd_pins dcmac_reset_ctrl/sys_clk]
   connect_bd_net -net const_1_dout  [get_bd_pins const_1/dout] \
   [get_bd_pins bufgt_dcmac/gt_bufgtce]
+  if { $n_quads != 2 } {
+    connect_bd_net [get_bd_pins const_1/dout] \
+      [get_bd_pins dcmac_reset_ctrl/gt1_reset_done_rx] [get_bd_pins dcmac_reset_ctrl/gt1_reset_done_tx]
+  }
   connect_bd_net -net dcmac_reset_ctrl_axis_resetn  [get_bd_pins dcmac_reset_ctrl/axis_resetn] \
   [get_bd_pins axis_resetn]
   connect_bd_net -net dcmac_reset_ctrl_gt_reset  [get_bd_pins dcmac_reset_ctrl/gt_reset] \
@@ -956,7 +974,9 @@ proc create_hier_cell_dcmac_wrapper { parentCell nameHier {n_ports 1} {location 
 }
 
 # Hierarchical cell: gt_wrapper
-proc create_hier_cell_gt_wrapper { parentCell nameHier } {
+# lock_ports: 1 adds the outputs hsclk0_lcplllock, hsclk1_lcplllock (the quad's LCPLL locks, AM017
+#   HSCLK*_LCPLLLOCK) and lcplllock_found (0 if the wizard offered no such ports; locks then read 0)
+proc create_hier_cell_gt_wrapper { parentCell nameHier {lock_ports 0} } {
 
   variable script_folder
 
@@ -1187,6 +1207,47 @@ proc create_hier_cell_gt_wrapper { parentCell nameHier } {
   [get_bd_pins gtwiz_versal/QUAD0_TX3_usrclk] \
   [get_bd_pins tx_clk_alt]
 
+  if { $lock_ports } {
+    # The wizard's option that exposes the LCPLL lock ports is not documented by name: switch on
+    # every boolean CONFIG option about LCPLLLOCK that is off, then look the ports up by name
+    foreach prop [list_property $gtwiz_versal] {
+      if {![regexp -nocase {^CONFIG\.[^.]*LCPLLLOCK[^.]*$} $prop]} { continue }
+      if {[string tolower [get_property $prop $gtwiz_versal]] ni {false 0}} { continue }
+      if {[catch {set_property $prop true $gtwiz_versal} err]} {
+        common::send_gid_msg -ssname BD::TCL -id 2201 -severity "WARNING" "$nameHier: could not set $prop: $err"
+      } else {
+        common::send_gid_msg -ssname BD::TCL -id 2202 -severity "INFO" "$nameHier: set $prop true"
+      }
+    }
+    create_bd_pin -dir O hsclk0_lcplllock
+    create_bd_pin -dir O hsclk1_lcplllock
+    create_bd_pin -dir O lcplllock_found
+    set n_found 0
+    foreach h {0 1} {
+      set lock_pin ""
+      foreach cand [get_bd_pins -quiet -of_objects $gtwiz_versal] {
+        if {[string match -nocase "*hsclk${h}_lcplllock" [get_property NAME $cand]]} { set lock_pin $cand; break }
+      }
+      if { $lock_pin ne "" } {
+        connect_bd_net $lock_pin [get_bd_pins hsclk${h}_lcplllock]
+        incr n_found
+      } else {
+        connect_bd_net [get_bd_pins const_0/dout] [get_bd_pins hsclk${h}_lcplllock]
+      }
+    }
+    if { $n_found == 2 } {
+      connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins lcplllock_found]
+      common::send_gid_msg -ssname BD::TCL -id 2203 -severity "INFO" "$nameHier: LCPLL lock ports found"
+    } else {
+      connect_bd_net [get_bd_pins const_0/dout] [get_bd_pins lcplllock_found]
+      set lock_like {}
+      foreach cand [get_bd_pins -quiet -of_objects $gtwiz_versal] {
+        if {[string match -nocase "*lock*" [get_property NAME $cand]]} { lappend lock_like [get_property NAME $cand] }
+      }
+      common::send_gid_msg -ssname BD::TCL -id 2204 -severity "WARNING" "$nameHier: no gtwiz_versal hsclk0/1_lcplllock ports; the status reports the locks as unavailable. Lock-like ports: $lock_like"
+    }
+  }
+
   # Restore current instance
   current_bd_instance $oldCurInst
 }
@@ -1388,24 +1449,27 @@ proc cr_bd_dcmac_ports { parentCell {index 0} } {
 
     # Reset sequence and GT status, for the shell's status register
     create_bd_port -dir O -from 23 -to 0 dcmac_status
+    create_bd_port -dir O -from 23 -to 0 gt_retry_status
+    create_bd_port -dir O lcplllock_found
     for {set q 0} {$q < 2} {incr q} {
         create_bd_port -dir O gt${q}_tx_done
         create_bd_port -dir O gt${q}_rx_done
         create_bd_port -dir O gt${q}_powergood
+        create_bd_port -dir O gt${q}_hsclk0_lcplllock
+        create_bd_port -dir O gt${q}_hsclk1_lcplllock
     }
 
     # Instances
-    create_hier_cell_gt_wrapper [current_bd_instance .] gt_wrapper_0
-    create_hier_cell_gt_wrapper [current_bd_instance .] gt_wrapper_1
+    create_hier_cell_gt_wrapper [current_bd_instance .] gt_wrapper_0 1
+    create_hier_cell_gt_wrapper [current_bd_instance .] gt_wrapper_1 1
     create_hier_cell_dcmac_wrapper [current_bd_instance .] dcmac_wrapper 2 [expr {$index == 0 ? "DCMAC_X1Y1" : "DCMAC_X0Y2"}]
     for {set p 0} {$p < 2} {incr p} {
         create_hier_cell_datapath_tx [current_bd_instance .] datapath_tx_$p
         create_hier_cell_datapath_rx [current_bd_instance .] datapath_rx_$p
     }
     set rewait [expr {[info exists cnfg(dcmac_rewait)] ? $cnfg(dcmac_rewait) : 0}]
-    create_hier_cell_bd_clock_reset_ctrl [current_bd_instance .] bd_clock_reset_ctrl 4 $rewait
-    set rst_done_rx [ create_bd_cell -type module -reference gt_reset_done_and gt_rst_rx_done_both ]
-    set rst_done_tx [ create_bd_cell -type module -reference gt_reset_done_and gt_rst_tx_done_both ]
+    set gt_retries [expr {[info exists cnfg(dcmac_gt_retries)] ? $cnfg(dcmac_gt_retries) : 0}]
+    create_hier_cell_bd_clock_reset_ctrl [current_bd_instance .] bd_clock_reset_ctrl 4 $rewait 2 $gt_retries
 
     # Streams: port p's datapaths; the DCMAC wrapper names port 0's pins without a suffix
     for {set p 0} {$p < 2} {incr p} {
@@ -1433,21 +1497,24 @@ proc cr_bd_dcmac_ports { parentCell {index 0} } {
         connect_bd_net [get_bd_pins gt_wrapper_$q/rx_data_$ql] [get_bd_pins dcmac_wrapper/rx_data_$l]
     }
 
-    # GT resets: one reference clock and reset for both quads; done when both are
-    connect_bd_net [get_bd_pins bd_clock_reset_ctrl/gt_reset] [get_bd_pins gt_wrapper_0/gt_rst] [get_bd_pins gt_wrapper_1/gt_rst]
+    # GT resets: one reference clock for both quads, a reset and reset-done per quad, so that a
+    # retry resets only the quad that did not come up
+    connect_bd_net [get_bd_pins bd_clock_reset_ctrl/gt_reset] [get_bd_pins gt_wrapper_0/gt_rst]
+    connect_bd_net [get_bd_pins bd_clock_reset_ctrl/gt1_reset] [get_bd_pins gt_wrapper_1/gt_rst]
     connect_bd_net [get_bd_pins bd_clock_reset_ctrl/gt_ref_clk] [get_bd_pins gt_wrapper_0/gt_ref_clk] [get_bd_pins gt_wrapper_1/gt_ref_clk]
-    connect_bd_net [get_bd_pins gt_wrapper_0/gt_rst_rx_done] [get_bd_pins gt_rst_rx_done_both/a]
-    connect_bd_net [get_bd_pins gt_wrapper_1/gt_rst_rx_done] [get_bd_pins gt_rst_rx_done_both/b]
-    connect_bd_net [get_bd_pins gt_rst_rx_done_both/y] [get_bd_pins bd_clock_reset_ctrl/gt_reset_done_rx]
-    connect_bd_net [get_bd_pins gt_wrapper_0/gt_rst_tx_done] [get_bd_pins gt_rst_tx_done_both/a]
-    connect_bd_net [get_bd_pins gt_wrapper_1/gt_rst_tx_done] [get_bd_pins gt_rst_tx_done_both/b]
-    connect_bd_net [get_bd_pins gt_rst_tx_done_both/y] [get_bd_pins bd_clock_reset_ctrl/gt_reset_done_tx]
+    connect_bd_net [get_bd_pins gt_wrapper_0/gt_rst_rx_done] [get_bd_pins bd_clock_reset_ctrl/gt_reset_done_rx] [get_bd_ports gt0_rx_done]
+    connect_bd_net [get_bd_pins gt_wrapper_0/gt_rst_tx_done] [get_bd_pins bd_clock_reset_ctrl/gt_reset_done_tx] [get_bd_ports gt0_tx_done]
+    connect_bd_net [get_bd_pins gt_wrapper_1/gt_rst_rx_done] [get_bd_pins bd_clock_reset_ctrl/gt1_reset_done_rx] [get_bd_ports gt1_rx_done]
+    connect_bd_net [get_bd_pins gt_wrapper_1/gt_rst_tx_done] [get_bd_pins bd_clock_reset_ctrl/gt1_reset_done_tx] [get_bd_ports gt1_tx_done]
     connect_bd_net [get_bd_pins bd_clock_reset_ctrl/dcmac_status] [get_bd_ports dcmac_status]
+    connect_bd_net [get_bd_pins bd_clock_reset_ctrl/retry_status] [get_bd_ports gt_retry_status]
     for {set q 0} {$q < 2} {incr q} {
-        connect_bd_net [get_bd_pins gt_wrapper_$q/gt_rst_tx_done] [get_bd_ports gt${q}_tx_done]
-        connect_bd_net [get_bd_pins gt_wrapper_$q/gt_rst_rx_done] [get_bd_ports gt${q}_rx_done]
         connect_bd_net [get_bd_pins gt_wrapper_$q/gt_powergood] [get_bd_ports gt${q}_powergood]
+        connect_bd_net [get_bd_pins gt_wrapper_$q/hsclk0_lcplllock] [get_bd_ports gt${q}_hsclk0_lcplllock]
+        connect_bd_net [get_bd_pins gt_wrapper_$q/hsclk1_lcplllock] [get_bd_ports gt${q}_hsclk1_lcplllock]
     }
+    # Both quads use the same wizard configuration: quad 0's lookup stands for both
+    connect_bd_net [get_bd_pins gt_wrapper_0/lcplllock_found] [get_bd_ports lcplllock_found]
 
     connect_bd_net [get_bd_pins bd_clock_reset_ctrl/dcmac_axis_clk] \
         [get_bd_pins dcmac_wrapper/axis_clk] \

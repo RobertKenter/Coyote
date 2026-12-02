@@ -69,7 +69,7 @@ module shell_slave (
 
 `ifdef NET_PER_REGION
   // DCMAC reset sequence and GT status (network_dcmac_ports), one word per DCMAC, any clock domain
-  input  logic [N_NET_PORTS/2-1:0][31:0] s_dcmac_status,
+  input  logic [N_NET_PORTS/2-1:0][63:0] s_dcmac_status,
 `endif
 
   // Control bus (HOST)
@@ -214,7 +214,7 @@ end
 
 `ifdef NET_PER_REGION
 // The DCMAC status comes from the DCMAC's and the GTs' clocks; bits are quasi-static
-(* ASYNC_REG = "TRUE" *) logic [N_NET_PORTS/2-1:0][31:0] dcmac_status_s0, dcmac_status_s1;
+(* ASYNC_REG = "TRUE" *) logic [N_NET_PORTS/2-1:0][63:0] dcmac_status_s0, dcmac_status_s1;
 always_ff @(posedge aclk) begin
     dcmac_status_s0 <= s_dcmac_status;
     dcmac_status_s1 <= dcmac_status_s0;
@@ -469,7 +469,7 @@ always_ff @(posedge aclk) begin
 `ifdef NET_PER_REGION
       for (int d = 0; d < N_NET_PORTS/2; d++) begin
         if (axi_araddr[ADDR_LSB+:ADDR_MSB] == DCMAC_STATUS_REGS[d]) // DCMAC reset sequence and GT status
-          axi_rdata[31:0] <= dcmac_status_s1[d];
+          axi_rdata <= AXIL_DATA_BITS'(dcmac_status_s1[d]);
       end
   `ifdef EN_STATS
       for (int p = 0; p < N_NET_PORTS; p++) begin
